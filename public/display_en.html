@@ -20,10 +20,15 @@
         .movimento { font-size: clamp(22px, 3.2vh, 40px); color: #f39c12; text-transform: uppercase; letter-spacing: 4px; margin-bottom: 2vh; }
         .nome-atleta { font-size: clamp(36px, 6.2vw, 95px); font-weight: bold; line-height: 1.06; text-transform: uppercase; margin: 0; text-shadow: 4px 4px 0px #333; word-break: break-word; max-height: 26vh; overflow: hidden; }
         
-        .info-peso { display: flex; justify-content: center; align-items: center; gap: 4vw; margin-top: 2.5vh; flex-wrap: wrap; }
-        .tentativa { background: #333; color: #fff; font-size: clamp(24px, 4.2vh, 45px); padding: 1vh 2.2vw; border-radius: 8px; }
-        .peso { font-size: clamp(42px, 7.5vh, 82px); color: #e74c3c; font-weight: bold; }
-        
+        .info-peso { display: flex; justify-content: center; align-items: center; gap: clamp(14px, 3.2vw, 50px); margin-top: 2.5vh; flex-wrap: wrap; }
+        .tentativa { background: #333; color: #fff; font-size: clamp(20px, 4vh, 45px); padding: 1vh 2vw; border-radius: 8px; white-space: nowrap; }
+        .peso { font-size: clamp(36px, 7.2vh, 82px); color: #e74c3c; font-weight: bold; white-space: nowrap; }
+        .timer-display { display: none; align-items: center; justify-content: center; gap: 0.7vw; background: #181818; border: 3px solid #f39c12; color: #ffffff; font-size: clamp(26px, 5.4vh, 60px); font-weight: bold; padding: 0.8vh 1.8vw; border-radius: 10px; line-height: 1.05; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 0 24px rgba(243, 156, 18, 0.22); transition: color 0.25s ease, border-color 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease; }
+        .timer-display.visivel { display: inline-flex; }
+        .timer-display .timer-digitos { display: inline-block; min-width: 4.9ch; text-align: center; }
+        .timer-display.pausado { border-color: #666; color: #bdc3c7; box-shadow: none; }
+        .timer-display.zerado { background: rgba(231, 76, 60, 0.2); border-color: #e74c3c; color: #ff4d4d; box-shadow: 0 0 32px rgba(231, 76, 60, 0.45); }
+
         .luzes-container { display: flex; justify-content: center; gap: 3.5vw; margin-top: 3vh; }
         .luz { width: clamp(72px, 12.5vh, 125px); height: clamp(72px, 12.5vh, 125px); border-radius: 50%; background: #333; border: 5px solid #222; transition: all 0.3s ease; box-shadow: inset 0 0 20px rgba(0,0,0,0.8); }
         
@@ -36,6 +41,24 @@
         .resultado-texto.invalido { color: #e74c3c; opacity: 1; text-shadow: 0 0 20px rgba(231,76,60,0.5); }
         
         .msg-espera { font-size: clamp(32px, 5vw, 60px); color: #555; text-transform: uppercase; text-align: center; padding: 20px; }
+
+        @media (max-width: 768px) {
+            .painel { padding: 2.5vh 3vw; max-height: 96vh; }
+            .nome-atleta { max-height: 22vh; }
+            .info-peso { margin-top: 1.8vh; gap: 1.2vh 3vw; }
+            .luzes-container { margin-top: 2vh; gap: 5vw; }
+            .luz { width: clamp(58px, 10vh, 95px); height: clamp(58px, 10vh, 95px); }
+            .resultado-texto { margin-top: 1.8vh; min-height: 5vh; }
+        }
+
+        @media (max-height: 600px) {
+            .painel { padding: 2vh 2vw; max-height: 96vh; }
+            .movimento { margin-bottom: 1vh; }
+            .info-peso { margin-top: 1.5vh; }
+            .luzes-container { margin-top: 1.8vh; }
+            .luz { width: clamp(54px, 11vh, 90px); height: clamp(54px, 11vh, 90px); }
+            .resultado-texto { margin-top: 1.5vh; min-height: 5vh; }
+        }
     </style>
 </head>
 <body>
@@ -58,6 +81,14 @@
         <div class="info-peso">
             <div class="tentativa" id="txt_tentativa">1ST ATTEMPT</div>
             <div class="peso" id="txt_peso">205.5 KG</div>
+            <div class="timer-display" id="box_timer_tv" aria-live="off">
+                <svg viewBox="0 0 24 24" width="0.72em" height="0.72em" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; opacity: 0.9;">
+                    <circle cx="12" cy="13" r="8"></circle>
+                    <polyline points="12 9 12 13 15 15"></polyline>
+                    <line x1="9" y1="2" x2="15" y2="2"></line>
+                </svg>
+                <span class="timer-digitos" id="txt_timer_tv">01:00</span>
+            </div>
         </div>
 
         <div class="luzes-container">
@@ -88,12 +119,14 @@
     window.onload = function() {
         document.getElementById('select_plataforma_tv').value = String(plataformaTV);
         socket.emit('solicitar_estado_plataforma', plataformaTV);
+        socket.emit('solicitar_timer_plataforma', plataformaTV);
     };
 
     socket.on('connect', () => {
         const ind = document.getElementById('indicador_rede_tv');
         if (ind) ind.className = 'ponto-conexao';
         socket.emit('solicitar_estado_plataforma', plataformaTV);
+        socket.emit('solicitar_timer_plataforma', plataformaTV);
     });
 
     socket.on('disconnect', () => {
@@ -104,7 +137,9 @@
     function trocarPlataformaTV() {
         plataformaTV = parseInt(document.getElementById('select_plataforma_tv').value, 10) || 1;
         localStorage.setItem('powerlifting_plataforma_tv', String(plataformaTV));
+        reiniciarCacheLocalTimerTVSeguro();
         socket.emit('solicitar_estado_plataforma', plataformaTV);
+        socket.emit('solicitar_timer_plataforma', plataformaTV);
     }
 
     socket.on('sincronizar_estado', (estado) => {
@@ -157,13 +192,16 @@
                     const txtRes = document.getElementById('txt_resultado');
                     txtRes.innerText = estado.resultado === 'valido' ? 'GOOD LIFT' : 'NO LIFT';
                     txtRes.className = estado.resultado === 'valido' ? 'resultado-texto valido' : 'resultado-texto invalido';
+                    sincronizarTimerComEstadoTVSeguro(true, true);
                 } else {
                     apagarLuzes();
+                    sincronizarTimerComEstadoTVSeguro(true, false);
                 }
 
             } else {
                 document.getElementById('tela_espera').style.display = 'block';
                 document.getElementById('tela_conteudo').style.display = 'none';
+                sincronizarTimerComEstadoTVSeguro(false, false);
             }
         } catch (erro) {
             console.error("Erro ao atualizar Telão:", erro);
@@ -186,10 +224,141 @@
         document.getElementById('txt_resultado').innerText = ''; 
     }
 
+    // ============================================================================
+    // ⏱️ MÓDULO ISOLADO: TIMER DO TELÃO (ZERO INTERFERÊNCIA)
+    // ============================================================================
+    var atletaAtivoNaTV = false;
+    var resultadoAtivoNaTV = false;
+    var estadoTimerTV = {
+        habilitado: false,
+        duracao_segundos: 60,
+        status: 'ocioso',
+        restante_ms: 60000,
+        deadline_perf_ms: null,
+        sequencia: -1
+    };
+
+    function formatarMsParaMMSS_TV(ms) {
+        const segs = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+        const m = Math.floor(segs / 60);
+        const s = segs % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function agoraMonotonicoMsTV() {
+        return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+            ? performance.now()
+            : Date.now();
+    }
+
+    function obterRestanteMsTimerTV() {
+        if (!estadoTimerTV) return 60000;
+        if (estadoTimerTV.status === 'rodando' && Number.isFinite(estadoTimerTV.deadline_perf_ms)) {
+            return Math.max(0, estadoTimerTV.deadline_perf_ms - agoraMonotonicoMsTV());
+        }
+        return Math.max(0, Number(estadoTimerTV.restante_ms) || 0);
+    }
+
+    function reiniciarCacheLocalTimerTVSeguro() {
+        try {
+            estadoTimerTV.sequencia = -1;
+            estadoTimerTV.deadline_perf_ms = null;
+            atualizarUITimerTVSeguro();
+        } catch (e) {}
+    }
+
+    function sincronizarTimerComEstadoTVSeguro(temAtleta, temResultado) {
+        try {
+            atletaAtivoNaTV = Boolean(temAtleta);
+            resultadoAtivoNaTV = Boolean(temResultado);
+
+            if (temAtleta && temResultado && estadoTimerTV.status === 'rodando') {
+                estadoTimerTV.restante_ms = obterRestanteMsTimerTV();
+                estadoTimerTV.status = 'pausado_resultado';
+                estadoTimerTV.deadline_perf_ms = null;
+            }
+            atualizarUITimerTVSeguro();
+        } catch (erro) {
+            console.warn('⚠️ [TIMER TELÃO] Aviso isolado ao sincronizar:', erro.message);
+        }
+    }
+
+    function atualizarUITimerTVSeguro() {
+        try {
+            const box = document.getElementById('box_timer_tv');
+            const txt = document.getElementById('txt_timer_tv');
+            if (!box || !txt) return;
+
+            if (!estadoTimerTV.habilitado || !atletaAtivoNaTV) {
+                box.className = 'timer-display';
+                return;
+            }
+
+            const restanteMs = obterRestanteMsTimerTV();
+            txt.textContent = formatarMsParaMMSS_TV(restanteMs);
+
+            if (restanteMs <= 0 && (estadoTimerTV.status === 'rodando' || estadoTimerTV.status === 'pausado_resultado')) {
+                box.className = 'timer-display visivel zerado';
+            } else if (estadoTimerTV.status === 'pausado_resultado' || resultadoAtivoNaTV) {
+                box.className = 'timer-display visivel pausado';
+            } else {
+                box.className = 'timer-display visivel';
+            }
+        } catch (erro) {
+            console.warn('⚠️ [TIMER TELÃO] Aviso isolado ao atualizar UI:', erro.message);
+        }
+    }
+
+    function aplicarEstadoTimerTVSeguro(dados) {
+        try {
+            if (!dados) return;
+            const platRecebida = parseInt(dados.plataforma || 1, 10);
+            if (platRecebida !== plataformaTV) return;
+
+            const novoStatus = dados.status || 'ocioso';
+            const novoRestante = Math.max(0, Number(dados.restante_ms) || 0);
+            const novaSeq = Number(dados.sequencia) || 0;
+
+            estadoTimerTV.habilitado = Boolean(dados.habilitado);
+            estadoTimerTV.duracao_segundos = parseInt(dados.duracao_segundos, 10) || 60;
+            estadoTimerTV.status = novoStatus;
+
+            if (novoStatus === 'rodando') {
+                const restanteLocalAtual = obterRestanteMsTimerTV();
+                const drift = Math.abs(restanteLocalAtual - novoRestante);
+                if (novaSeq !== estadoTimerTV.sequencia || !Number.isFinite(estadoTimerTV.deadline_perf_ms) || drift > 750) {
+                    estadoTimerTV.deadline_perf_ms = agoraMonotonicoMsTV() + novoRestante;
+                }
+                estadoTimerTV.restante_ms = novoRestante;
+            } else {
+                estadoTimerTV.deadline_perf_ms = null;
+                estadoTimerTV.restante_ms = novoRestante;
+            }
+
+            estadoTimerTV.sequencia = novaSeq;
+            atualizarUITimerTVSeguro();
+        } catch (erro) {
+            console.warn('⚠️ [TIMER TELÃO] Aviso isolado ao aplicar estado:', erro.message);
+        }
+    }
+
+    socket.on('timer_atualizado', (dados) => {
+        aplicarEstadoTimerTVSeguro(dados);
+    });
+
+    setInterval(() => {
+        try {
+            if (estadoTimerTV.habilitado && atletaAtivoNaTV && estadoTimerTV.status === 'rodando') {
+                atualizarUITimerTVSeguro();
+            }
+        } catch (e) {}
+    }, 150);
+
     // Heartbeat de segurança para Smart TVs
     setInterval(() => {
         if (socket.connected) {
             socket.emit('solicitar_estado_plataforma', plataformaTV);
+            socket.emit('solicitar_timer_plataforma', plataformaTV);
         }
     }, 8000);
 </script>

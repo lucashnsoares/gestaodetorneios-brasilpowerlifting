@@ -35,10 +35,34 @@
         .alerta-rodada-pendente { display: none; width: 100%; background: #fff3cd; color: #856404; border-left: 5px solid #f39c12; padding: 12px 15px; border-radius: 6px; margin-bottom: 15px; font-weight: bold; box-sizing: border-box; }
 
         /* Layout do Atleta Atual */
-        .painel-atleta { text-align: center; background: #2c3e50; color: white; padding: 30px 20px; border-radius: 8px; margin-top: 20px; position: relative; }
-        .painel-atleta h1 { font-size: 40px; margin: 0; text-transform: uppercase; word-break: break-word; }
-        .painel-atleta .peso { font-size: 60px; color: #f1c40f; margin: 10px 0; line-height: 1; }
-        .painel-atleta .tentativa { font-size: 20px; color: #bdc3c7; }
+        .painel-atleta { text-align: center; background: #2c3e50; color: white; padding: 24px 20px; border-radius: 8px; margin-top: 20px; position: relative; }
+        .painel-atleta h1 { font-size: clamp(26px, 3.2vw, 40px); margin: 0; text-transform: uppercase; word-break: break-word; }
+        .painel-atleta-centro { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-top: 16px; }
+        .bloco-peso-tentativa { flex: 1 1 220px; text-align: left; }
+        .painel-atleta .peso { font-size: clamp(36px, 4.4vw, 56px); color: #f1c40f; margin: 0 0 8px 0; line-height: 1.05; font-weight: bold; }
+        .painel-atleta .tentativa { font-size: clamp(16px, 1.8vw, 20px); color: #bdc3c7; }
+        .bloco-timer-mesa { flex: 0 1 255px; background: rgba(0, 0, 0, 0.24); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 10px 12px; box-sizing: border-box; text-align: center; transition: border-color 0.25s, background-color 0.25s; }
+        .bloco-timer-mesa.zerado { border-color: #e74c3c; background: rgba(231, 76, 60, 0.18); }
+        .timer-controles-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .btn-toggle-timer { flex: 1; padding: 6px 8px; font-size: 12px; font-weight: bold; border-radius: 5px; border: 1px solid #7f8c8d; background: #34495e; color: #ecf0f1; cursor: pointer; transition: 0.2s; white-space: nowrap; }
+        .btn-toggle-timer.ativo { background: #27ae60; border-color: #2ecc71; color: #fff; }
+        .btn-toggle-timer:hover { filter: brightness(1.08); }
+        .timer-input-grupo { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #bdc3c7; font-weight: bold; }
+        .timer-input-grupo input[type="number"] { width: 62px; padding: 5px 6px; margin: 0; font-size: 13px; font-weight: bold; text-align: center; background: #1f2d3a; color: #fff; border: 1px solid #5d6d7e; border-radius: 4px; }
+        .timer-valor-mesa { font-family: 'Courier New', Consolas, monospace; font-size: clamp(32px, 3.6vw, 44px); font-weight: bold; letter-spacing: 2px; line-height: 1.1; margin: 8px 0; color: #ecf0f1; font-variant-numeric: tabular-nums; transition: color 0.2s; }
+        .timer-valor-mesa.desativado { color: #7f8c8d; opacity: 0.55; }
+        .timer-valor-mesa.rodando { color: #ffffff; }
+        .timer-valor-mesa.pausado { color: #bdc3c7; }
+        .timer-valor-mesa.zerado { color: #ff4d4d; }
+        .btn-reset-timer-mesa { width: 100%; padding: 6px 10px; font-size: 13px; font-weight: bold; border: none; border-radius: 5px; background: #2980b9; color: #fff; cursor: pointer; transition: 0.2s; }
+        .btn-reset-timer-mesa:hover:not(:disabled) { background: #3498db; }
+        .btn-reset-timer-mesa:disabled { background: #566573; color: #aeb6bf; cursor: not-allowed; opacity: 0.65; }
+        @media (max-width: 720px) {
+            .coluna-principal { min-width: 100%; }
+            .coluna-lateral { min-width: 100%; }
+            .bloco-peso-tentativa { text-align: center; }
+            .bloco-timer-mesa { flex: 1 1 100%; max-width: 300px; margin: 0 auto; }
+        }
         .aviso-calculo-barra { display: none; width: 100%; background: #e74c3c; color: #fff; padding: 8px 12px; border-radius: 5px; font-size: 13px; font-weight: bold; margin-top: 8px; text-align: center; box-sizing: border-box; }
         
         /* Fila de Espera */
@@ -227,8 +251,24 @@
             <h2>Na Plataforma</h2>
             <div class="painel-atleta" id="painel_atleta">
                 <h1 id="nome_atleta_atual">Aguardando Início...</h1>
-                <div class="peso"><span id="peso_atual">0</span> kg</div>
-                <div class="tentativa" id="tentativa_atual">Selecione a Bateria acima</div>
+                <div class="painel-atleta-centro">
+                    <div class="bloco-peso-tentativa">
+                        <div class="peso"><span id="peso_atual">0</span> kg</div>
+                        <div class="tentativa" id="tentativa_atual">Selecione a Bateria acima</div>
+                    </div>
+
+                    <div class="bloco-timer-mesa" id="bloco_timer_mesa">
+                        <div class="timer-controles-topo">
+                            <button type="button" id="btn_toggle_timer_mesa" class="btn-toggle-timer" onclick="alternarTimerMesa()" title="Ativar ou desativar o cronômetro no Telão e na Mesa">⏱️ Timer: OFF</button>
+                            <div class="timer-input-grupo" title="Tempo do cronômetro em segundos">
+                                <input type="number" id="input_segundos_timer_mesa" min="1" max="3600" step="1" value="60" onwheel="this.blur()" onchange="alterarDuracaoTimerMesa()" onkeypress="if(event.key==='Enter'){this.blur();}">
+                                <span>s</span>
+                            </div>
+                        </div>
+                        <div id="display_timer_mesa" class="timer-valor-mesa desativado">01:00</div>
+                        <button type="button" id="btn_reset_timer_mesa" class="btn-reset-timer-mesa" onclick="resetarTimerMesa()" disabled title="Reiniciar cronômetro com o tempo completo para o atleta atual">🔄 Resetar Timer</button>
+                    </div>
+                </div>
                 
                 <!-- CONTÊINER INFERIOR (RACK + BARRA VISUAL) -->
                 <div id="container_inferior" style="display: none; align-items: center; justify-content: space-between; background: rgba(0,0,0,0.15); padding: 15px 20px; border-radius: 8px; margin-top: 20px; border: 1px solid rgba(255,255,255,0.1); flex-wrap: wrap; gap: 15px;">
@@ -542,6 +582,7 @@
         checarAutorizacaoMesa();
         aguardandoRestauracaoDaPlataforma = true;
         socket.emit('solicitar_estado_plataforma', plataformaAtual);
+        socket.emit('solicitar_timer_plataforma', plataformaAtual);
         if (inicializacaoConcluida) {
             agendarSincronizacaoSegundoPlano();
         }
@@ -675,6 +716,7 @@
                     document.getElementById('btn_proximo_lista').style.display = 'block';
                     document.getElementById('btn_destravar_plat').style.display = 'none';
                     document.getElementById('btn_anular_julgamento').style.display = 'inline-block';
+                    pausarTimerLocalMesaPorResultado();
 
                     if (atletaNaPlataforma) {
                         carregarListasSilenciosamente();
@@ -689,6 +731,7 @@
                     document.getElementById('btn_proximo_lista').style.display = 'none';
                     document.getElementById('btn_destravar_plat').style.display = barraPronta ? 'inline-block' : 'none';
                     document.getElementById('btn_anular_julgamento').style.display = 'none';
+                    atualizarUITimerMesaSeguro();
                 }
             } else {
                 if (barraPronta) {
@@ -699,6 +742,7 @@
                     document.getElementById('btn_anular_julgamento').style.display = 'none';
                     await atualizarPainelGeral();
                 }
+                atualizarUITimerMesaSeguro();
             }
         } catch (erro) {
             console.error("Erro ao sincronizar estado da plataforma:", erro);
@@ -763,6 +807,7 @@
             aguardandoRestauracaoDaPlataforma = true;
             socket.emit('solicitar_estado_plataforma', plataformaAtual);
         }
+        socket.emit('solicitar_timer_plataforma', plataformaAtual);
     }
 
     function definirBloqueioMesa(bloquear) {
@@ -983,8 +1028,10 @@
         await buscarGruposEvento();
         await atualizarPainelGeral();
 
+        reiniciarCacheLocalTimerMesa();
         aguardandoRestauracaoDaPlataforma = true;
         socket.emit('solicitar_estado_plataforma', plataformaAtual);
+        socket.emit('solicitar_timer_plataforma', plataformaAtual);
     }
 
     async function carregarConfiguracoesDoEvento(eventoId, atualizarCheckboxAnilhas = false) {
@@ -1594,6 +1641,7 @@
         document.getElementById('btn_proximo_lista').style.display = 'none';
         document.getElementById('aviso_rodada_pendente').style.display = 'none';
         definirTravaSeletoresTopo(false);
+        atualizarUITimerMesaSeguro();
     }
 
     function renderizarAtletaNoPainel(atleta) {
@@ -1661,6 +1709,7 @@
         document.getElementById('btn_anular_julgamento').style.display = 'none';
         document.getElementById('btn_proximo_lista').style.display = 'none';
         atualizarAvisoTransicaoDeRodada();
+        atualizarUITimerMesaSeguro();
     }
 
     function recalcularBarra() {
@@ -1823,6 +1872,7 @@
             b.style.cursor = 'pointer';
         });
         renderizarFilas(true);
+        atualizarUITimerMesaSeguro();
     }
 
     function atualizarBotoesLuzesUI() {
@@ -2236,6 +2286,215 @@
             btnConfirmar.disabled = false;
         }
     }
+
+    // ============================================================================
+    // ⏱️ MÓDULO ISOLADO: TIMER DA MESA DE CONTROLE (ZERO INTERFERÊNCIA)
+    // ============================================================================
+    var estadoTimerMesa = {
+        habilitado: false,
+        duracao_segundos: 60,
+        status: 'ocioso',
+        restante_ms: 60000,
+        deadline_perf_ms: null,
+        sequencia: -1
+    };
+
+    function formatarMsParaMMSS(ms) {
+        const segs = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+        const m = Math.floor(segs / 60);
+        const s = segs % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function agoraMonotonicoMsMesa() {
+        return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+            ? performance.now()
+            : Date.now();
+    }
+
+    function obterRestanteMsTimerMesa() {
+        if (!estadoTimerMesa) return 60000;
+        if (estadoTimerMesa.status === 'rodando' && Number.isFinite(estadoTimerMesa.deadline_perf_ms)) {
+            return Math.max(0, estadoTimerMesa.deadline_perf_ms - agoraMonotonicoMsMesa());
+        }
+        return Math.max(0, Number(estadoTimerMesa.restante_ms) || 0);
+    }
+
+    function lerSegundosInputTimerMesa() {
+        try {
+            const inp = document.getElementById('input_segundos_timer_mesa');
+            let n = inp ? parseInt(inp.value, 10) : estadoTimerMesa.duracao_segundos;
+            if (!Number.isFinite(n) || isNaN(n)) n = estadoTimerMesa.duracao_segundos || 60;
+            if (n < 1) n = 1;
+            if (n > 3600) n = 3600;
+            if (inp) inp.value = String(n);
+            return n;
+        } catch (e) {
+            return 60;
+        }
+    }
+
+    function reiniciarCacheLocalTimerMesa() {
+        try {
+            estadoTimerMesa.sequencia = -1;
+            estadoTimerMesa.deadline_perf_ms = null;
+            atualizarUITimerMesaSeguro();
+        } catch (e) {}
+    }
+
+    function pausarTimerLocalMesaPorResultado() {
+        try {
+            if (estadoTimerMesa.status === 'rodando') {
+                estadoTimerMesa.restante_ms = obterRestanteMsTimerMesa();
+                estadoTimerMesa.status = 'pausado_resultado';
+                estadoTimerMesa.deadline_perf_ms = null;
+            }
+            atualizarUITimerMesaSeguro();
+        } catch (e) {}
+    }
+
+    function atualizarUITimerMesaSeguro() {
+        try {
+            const blocoEl = document.getElementById('bloco_timer_mesa');
+            const btnToggle = document.getElementById('btn_toggle_timer_mesa');
+            const inputEl = document.getElementById('input_segundos_timer_mesa');
+            const displayEl = document.getElementById('display_timer_mesa');
+            const btnReset = document.getElementById('btn_reset_timer_mesa');
+            if (!blocoEl || !btnToggle || !displayEl || !btnReset) return;
+
+            if (estadoTimerMesa.habilitado) {
+                btnToggle.className = 'btn-toggle-timer ativo';
+                btnToggle.innerText = '⏱️ Timer: ON';
+            } else {
+                btnToggle.className = 'btn-toggle-timer';
+                btnToggle.innerText = '⏱️ Timer: OFF';
+            }
+
+            if (inputEl && document.activeElement !== inputEl) {
+                inputEl.value = String(estadoTimerMesa.duracao_segundos || 60);
+            }
+
+            const restanteMs = obterRestanteMsTimerMesa();
+
+            if (!estadoTimerMesa.habilitado) {
+                displayEl.className = 'timer-valor-mesa desativado';
+                blocoEl.classList.remove('zerado');
+                displayEl.textContent = formatarMsParaMMSS((estadoTimerMesa.duracao_segundos || 60) * 1000);
+            } else if (estadoTimerMesa.status === 'rodando') {
+                if (restanteMs <= 0) {
+                    displayEl.className = 'timer-valor-mesa zerado';
+                    blocoEl.classList.add('zerado');
+                } else {
+                    displayEl.className = 'timer-valor-mesa rodando';
+                    blocoEl.classList.remove('zerado');
+                }
+                displayEl.textContent = formatarMsParaMMSS(restanteMs);
+            } else if (estadoTimerMesa.status === 'pausado_resultado') {
+                if (restanteMs <= 0) {
+                    displayEl.className = 'timer-valor-mesa zerado';
+                    blocoEl.classList.add('zerado');
+                } else {
+                    displayEl.className = 'timer-valor-mesa pausado';
+                    blocoEl.classList.remove('zerado');
+                }
+                displayEl.textContent = formatarMsParaMMSS(restanteMs);
+            } else {
+                displayEl.className = 'timer-valor-mesa';
+                blocoEl.classList.remove('zerado');
+                displayEl.textContent = formatarMsParaMMSS((estadoTimerMesa.duracao_segundos || 60) * 1000);
+            }
+
+            btnReset.disabled = !(estadoTimerMesa.habilitado && barraPronta && !resultadoJulgadoNaPlataforma);
+        } catch (erro) {
+            console.warn('⚠️ [TIMER MESA] Aviso isolado ao atualizar UI:', erro.message);
+        }
+    }
+
+    function aplicarEstadoTimerMesaSeguro(dados) {
+        try {
+            if (!dados) return;
+            const platRecebida = parseInt(dados.plataforma || 1, 10);
+            if (platRecebida !== plataformaAtual) return;
+
+            const novoStatus = dados.status || 'ocioso';
+            const novoRestante = Math.max(0, Number(dados.restante_ms) || 0);
+            const novaSeq = Number(dados.sequencia) || 0;
+
+            estadoTimerMesa.habilitado = Boolean(dados.habilitado);
+            estadoTimerMesa.duracao_segundos = parseInt(dados.duracao_segundos, 10) || 60;
+            estadoTimerMesa.status = novoStatus;
+
+            if (novoStatus === 'rodando') {
+                const restanteLocalAtual = obterRestanteMsTimerMesa();
+                const drift = Math.abs(restanteLocalAtual - novoRestante);
+                if (novaSeq !== estadoTimerMesa.sequencia || !Number.isFinite(estadoTimerMesa.deadline_perf_ms) || drift > 750) {
+                    estadoTimerMesa.deadline_perf_ms = agoraMonotonicoMsMesa() + novoRestante;
+                }
+                estadoTimerMesa.restante_ms = novoRestante;
+            } else {
+                estadoTimerMesa.deadline_perf_ms = null;
+                estadoTimerMesa.restante_ms = novoRestante;
+            }
+
+            estadoTimerMesa.sequencia = novaSeq;
+            atualizarUITimerMesaSeguro();
+        } catch (erro) {
+            console.warn('⚠️ [TIMER MESA] Aviso isolado ao aplicar estado:', erro.message);
+        }
+    }
+
+    function alternarTimerMesa() {
+        try {
+            const segs = lerSegundosInputTimerMesa();
+            socket.emit('configurar_timer_plataforma', {
+                token_acesso: tokenAcessoMesa,
+                plataforma: plataformaAtual,
+                habilitado: !estadoTimerMesa.habilitado,
+                duracao_segundos: segs
+            });
+        } catch (erro) {
+            console.warn('⚠️ [TIMER MESA] Aviso ao alternar timer:', erro.message);
+        }
+    }
+
+    function alterarDuracaoTimerMesa() {
+        try {
+            const segs = lerSegundosInputTimerMesa();
+            socket.emit('configurar_timer_plataforma', {
+                token_acesso: tokenAcessoMesa,
+                plataforma: plataformaAtual,
+                duracao_segundos: segs
+            });
+        } catch (erro) {
+            console.warn('⚠️ [TIMER MESA] Aviso ao alterar segundos:', erro.message);
+        }
+    }
+
+    function resetarTimerMesa() {
+        try {
+            if (!estadoTimerMesa.habilitado || !barraPronta || resultadoJulgadoNaPlataforma) return;
+            const segs = lerSegundosInputTimerMesa();
+            socket.emit('resetar_timer_plataforma', {
+                token_acesso: tokenAcessoMesa,
+                plataforma: plataformaAtual,
+                duracao_segundos: segs
+            });
+        } catch (erro) {
+            console.warn('⚠️ [TIMER MESA] Aviso ao resetar timer:', erro.message);
+        }
+    }
+
+    socket.on('timer_atualizado', (dados) => {
+        aplicarEstadoTimerMesaSeguro(dados);
+    });
+
+    setInterval(() => {
+        try {
+            if (estadoTimerMesa.habilitado && estadoTimerMesa.status === 'rodando') {
+                atualizarUITimerMesaSeguro();
+            }
+        } catch (e) {}
+    }, 150);
 </script>
 </body>
 </html>

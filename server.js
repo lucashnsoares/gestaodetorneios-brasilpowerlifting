@@ -235,7 +235,7 @@ app.use((req, res, next) => {
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 // ============================================================================
-// FUNÇÕES UTILITÁRIAS DE SANITIZAÇÃO E BLINDAGEM (ENTERPRISE GRADE)
+// FUNÇÕES DE SANITIZAÇÃO E BLINDAGEM
 // ============================================================================
 
 const MOVIMENTOS_VALIDOS = ['agachamento', 'supino', 'terra'];
@@ -262,7 +262,7 @@ function decodificarParamSeguro(valor) {
     }
 }
 
-// Obtém o nome da bateria via Query String (?bateria=...) ou Route Param (:bateria / :bateria_nome)
+// Pega o nome da bateria via Query String (?bateria=...) ou Route Param (:bateria / :bateria_nome)
 function obterBateriaDaRequisicao(req) {
     if (req.query && req.query.bateria !== undefined && String(req.query.bateria).trim() !== '') {
         return String(req.query.bateria).trim();
@@ -506,7 +506,7 @@ function registrarLogSeguranca(inscricaoId, acao, detalhesObj) {
 }
 
 // ============================================================================
-// 3. MÁQUINA DE ESTADOS PERSISTENTE (ATÉ 5 PLATAFORMAS SIMULTÂNEAS)
+// 3. MÁQUINA DE ESTADOS PERSISTENTE PARA AS 5 PLATAFORMAS (SIMULTÂNEO)
 // ============================================================================
 
 let estadoPlataformas = {};
@@ -595,6 +595,7 @@ function limparTentativaDePlataformasAtivas(tentativaId, inscricaoId = null) {
             estadoPlataformas[p].resultado = null;
             estadoPlataformas[p].preVotoManualMesa = false;
             emitirEstadoPlataforma(p);
+            if (typeof limparTimerPlataformaSeguro === 'function') limparTimerPlataformaSeguro(p);
         }
     }
 }
@@ -672,10 +673,387 @@ function sincronizarTodasPlataformasComBanco() {
             console.error(`⚠️ [AUTO-HEAL] Erro ao sincronizar estado da plataforma ${p}:`, e.message);
         }
     }
+    try {
+        if (typeof sincronizarTimersComPlataformasSeguro === 'function') {
+            sincronizarTimersComPlataformasSeguro(true);
+        }
+    } catch (erroTimerSync) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso no auto-heal:', erroTimerSync.message);
+    }
 }
 
 carregarEstadosDoBanco();
 sincronizarTodasPlataformasComBanco();
+
+// ============================================================================
+// MÓDULO ISOLADO DE TIMER OPCIONAL POR PLATAFORMA
+// Esse e o módulo de senhas ficam desacoplados do SQLite, do estadoPlataformas e do SHA-256 da Nuvem
+// ============================================================================
+
+var caminhoCfgTimer = path.join(pastaDados, 'timer_plataformas.cfg');
+var estadoTimerPlataformas = {};
+var timersPlataformasCarregados = false;
+var timerGravacaoDiscoEmCurso = false;
+var timerGravacaoDiscoPendente = false;
+
+function sanitizarSegundosTimer(valor, padrao = 60) {
+    const n = parseInt(valor, 10);
+    if (!Number.isFinite(n) || isNaN(n)) return padrao;
+    if (n < 1) return 1;
+    if (n > 3600) return 3600;
+    return n;
+}
+
+function criarEstadoPadraoTimer(p) {
+    return {
+        plataforma: p,
+        habilitado: false,
+        duracao_segundos: 60,
+        status: 'ocioso', // 'ocioso' | 'rodando' | 'pausado_resultado'
+        fim_timestamp_ms: null,
+        restante_ms_travado: 60000,
+        tentativa_id: null,
+        sequencia: 0
+    };
+}
+
+function salvarTimersNoDiscoSeguro() {
+    try {
+        if (!timersPlataformasCarregados || !caminhoCfgTimer || !estadoTimerPlataformas) return;
+        if (timerGravacaoDiscoEmCurso) {
+            timerGravacaoDiscoPendente = true;
+            return;
+        }
+        timerGravacaoDiscoEmCurso = true;
+        const dadosJson = JSON.stringify(estadoTimerPlataformas);
+        const caminhoTmp = `${caminhoCfgTimer}.tmp`;
+
+        fs.promises.writeFile(caminhoTmp, dadosJson, 'utf8')
+            .then(async () => {
+                try {
+                    await fs.promises.rename(caminhoTmp, caminhoCfgTimer);
+                } catch (erroRename) {
+                    await fs.promises.copyFile(caminhoTmp, caminhoCfgTimer);
+                    await fs.promises.unlink(caminhoTmp).catch(() => {});
+                }
+            })
+            .catch((erro) => {
+                console.warn('⚠️ [TIMER ISOLADO] Aviso ao gravar timer_plataformas.cfg:', erro.message);
+            })
+            .finally(() => {
+                timerGravacaoDiscoEmCurso = false;
+                if (timerGravacaoDiscoPendente) {
+                    timerGravacaoDiscoPendente = false;
+                    salvarTimersNoDiscoSeguro();
+                }
+            });
+    } catch (erro) {
+        timerGravacaoDiscoEmCurso = false;
+        console.warn('⚠️ [TIMER ISOLADO] Falha isolada ao agendar gravação do timer:', erro.message);
+    }
+}
+
+function carregarTimersDoDiscoSeguro() {
+    estadoTimerPlataformas = {};
+    for (let p = 1; p <= 5; p++) {
+        estadoTimerPlataformas[p] = criarEstadoPadraoTimer(p);
+    }
+    try {
+        if (caminhoCfgTimer && fs.existsSync(caminhoCfgTimer)) {
+            const lido = JSON.parse(fs.readFileSync(caminhoCfgTimer, 'utf8'));
+            if (lido && typeof lido === 'object') {
+                for (let p = 1; p <= 5; p++) {
+                    const item = lido[p] || lido[String(p)];
+                    if (!item || typeof item !== 'object') continue;
+                    const duracao = sanitizarSegundosTimer(item.duracao_segundos, 60);
+                    const statusValido = ['ocioso', 'rodando', 'pausado_resultado'].includes(item.status)
+                        ? item.status
+                        : 'ocioso';
+                    const fimValido = (
+                        item.fim_timestamp_ms !== null &&
+                        item.fim_timestamp_ms !== undefined &&
+                        Number.isFinite(Number(item.fim_timestamp_ms)) &&
+                        Number(item.fim_timestamp_ms) > 0
+                    ) ? Number(item.fim_timestamp_ms) : null;
+                    const restanteValido = (
+                        item.restante_ms_travado !== null &&
+                        item.restante_ms_travado !== undefined &&
+                        Number.isFinite(Number(item.restante_ms_travado))
+                    ) ? Math.max(0, Number(item.restante_ms_travado)) : duracao * 1000;
+
+                    estadoTimerPlataformas[p] = {
+                        plataforma: p,
+                        habilitado: Boolean(item.habilitado),
+                        duracao_segundos: duracao,
+                        status: statusValido,
+                        fim_timestamp_ms: fimValido,
+                        restante_ms_travado: restanteValido,
+                        tentativa_id: item.tentativa_id || null,
+                        sequencia: Number(item.sequencia) || 0
+                    };
+                }
+            }
+        }
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao carregar timer_plataformas.cfg (usando padrão):', erro.message);
+    }
+    timersPlataformasCarregados = true;
+}
+
+function obterPayloadTimerPlataformaSeguro(plataforma) {
+    try {
+        const p = validarPlataforma(plataforma);
+        const est = (estadoTimerPlataformas && estadoTimerPlataformas[p]) || criarEstadoPadraoTimer(p);
+        let restanteMs = est.duracao_segundos * 1000;
+
+        if (est.status === 'rodando' && Number.isFinite(est.fim_timestamp_ms)) {
+            restanteMs = Math.max(0, est.fim_timestamp_ms - Date.now());
+        } else if (est.status === 'pausado_resultado' && Number.isFinite(est.restante_ms_travado)) {
+            restanteMs = Math.max(0, est.restante_ms_travado);
+        }
+
+        return {
+            plataforma: p,
+            habilitado: Boolean(est.habilitado),
+            duracao_segundos: est.duracao_segundos,
+            status: est.status,
+            restante_ms: restanteMs,
+            tentativa_id: est.tentativa_id,
+            sequencia: Number(est.sequencia) || 0
+        };
+    } catch (erro) {
+        return {
+            plataforma: validarPlataforma(plataforma),
+            habilitado: false,
+            duracao_segundos: 60,
+            status: 'ocioso',
+            restante_ms: 60000,
+            tentativa_id: null,
+            sequencia: 0
+        };
+    }
+}
+
+function emitirTimerPlataformaSeguro(plataforma, salvarDisco = false) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        const p = validarPlataforma(plataforma);
+        if (salvarDisco) salvarTimersNoDiscoSeguro();
+        if (typeof io !== 'undefined' && io && typeof io.emit === 'function') {
+            io.emit('timer_atualizado', obterPayloadTimerPlataformaSeguro(p));
+        }
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao emitir estado do timer:', erro.message);
+    }
+}
+
+function iniciarTimerPlataformaSeguro(plataforma, tentativaId = null) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        const p = validarPlataforma(plataforma);
+        const est = estadoTimerPlataformas[p] || criarEstadoPadraoTimer(p);
+        estadoTimerPlataformas[p] = est;
+
+        est.tentativa_id = tentativaId || null;
+        if (est.habilitado) {
+            est.status = 'rodando';
+            est.fim_timestamp_ms = Date.now() + (est.duracao_segundos * 1000);
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+        } else {
+            est.status = 'ocioso';
+            est.fim_timestamp_ms = null;
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+        }
+        est.sequencia = (Number(est.sequencia) || 0) + 1;
+        emitirTimerPlataformaSeguro(p, true);
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao iniciar timer:', erro.message);
+    }
+}
+
+function pararTimerPlataformaSeguro(plataforma) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        const p = validarPlataforma(plataforma);
+        const est = estadoTimerPlataformas[p];
+        if (!est) return;
+
+        if (est.status === 'rodando') {
+            const restante = Number.isFinite(est.fim_timestamp_ms)
+                ? Math.max(0, est.fim_timestamp_ms - Date.now())
+                : 0;
+            est.status = 'pausado_resultado';
+            est.fim_timestamp_ms = null;
+            est.restante_ms_travado = restante;
+            est.sequencia = (Number(est.sequencia) || 0) + 1;
+            emitirTimerPlataformaSeguro(p, true);
+        }
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao parar timer:', erro.message);
+    }
+}
+
+function limparTimerPlataformaSeguro(plataforma) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        const p = validarPlataforma(plataforma);
+        const est = estadoTimerPlataformas[p];
+        if (!est) return;
+
+        const mudou = (
+            est.status !== 'ocioso' ||
+            est.fim_timestamp_ms !== null ||
+            est.tentativa_id !== null ||
+            est.restante_ms_travado !== est.duracao_segundos * 1000
+        );
+        est.status = 'ocioso';
+        est.fim_timestamp_ms = null;
+        est.restante_ms_travado = est.duracao_segundos * 1000;
+        est.tentativa_id = null;
+
+        if (mudou) {
+            est.sequencia = (Number(est.sequencia) || 0) + 1;
+            emitirTimerPlataformaSeguro(p, true);
+        }
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao limpar timer:', erro.message);
+    }
+}
+
+function configurarTimerPlataformaSeguro(plataforma, dados = {}) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        const p = validarPlataforma(plataforma);
+        const est = estadoTimerPlataformas[p] || criarEstadoPadraoTimer(p);
+        estadoTimerPlataformas[p] = est;
+
+        const habilitadoAntes = Boolean(est.habilitado);
+        const duracaoAntes = est.duracao_segundos;
+
+        if (dados.habilitado !== undefined) {
+            est.habilitado = Boolean(dados.habilitado);
+        }
+        if (dados.duracao_segundos !== undefined && dados.duracao_segundos !== null && dados.duracao_segundos !== '') {
+            est.duracao_segundos = sanitizarSegundosTimer(dados.duracao_segundos, est.duracao_segundos || 60);
+        }
+
+        const platInfo = estadoPlataformas[p];
+        const temAtletaSemResultado = Boolean(platInfo && platInfo.atletaAtual && platInfo.resultado === null);
+
+        if (!est.habilitado) {
+            est.status = 'ocioso';
+            est.fim_timestamp_ms = null;
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+            est.tentativa_id = null;
+        } else if (!habilitadoAntes && est.habilitado) {
+            if (temAtletaSemResultado) {
+                est.status = 'rodando';
+                est.fim_timestamp_ms = Date.now() + (est.duracao_segundos * 1000);
+                est.restante_ms_travado = est.duracao_segundos * 1000;
+                est.tentativa_id = platInfo.atletaAtual.tentativa_id || platInfo.atletaAtual.id || null;
+            } else if (platInfo && platInfo.atletaAtual && platInfo.resultado !== null) {
+                est.status = 'pausado_resultado';
+                est.fim_timestamp_ms = null;
+                est.restante_ms_travado = est.duracao_segundos * 1000;
+                est.tentativa_id = platInfo.atletaAtual.tentativa_id || platInfo.atletaAtual.id || null;
+            } else {
+                est.status = 'ocioso';
+                est.fim_timestamp_ms = null;
+                est.restante_ms_travado = est.duracao_segundos * 1000;
+                est.tentativa_id = null;
+            }
+        } else if (duracaoAntes !== est.duracao_segundos && est.status === 'ocioso') {
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+        }
+
+        est.sequencia = (Number(est.sequencia) || 0) + 1;
+        emitirTimerPlataformaSeguro(p, true);
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao configurar timer:', erro.message);
+    }
+}
+
+function resetarTimerPlataformaSeguro(plataforma, duracaoOpcional = undefined) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        const p = validarPlataforma(plataforma);
+        const est = estadoTimerPlataformas[p] || criarEstadoPadraoTimer(p);
+        estadoTimerPlataformas[p] = est;
+
+        if (duracaoOpcional !== undefined && duracaoOpcional !== null && duracaoOpcional !== '') {
+            est.duracao_segundos = sanitizarSegundosTimer(duracaoOpcional, est.duracao_segundos || 60);
+        }
+
+        if (!est.habilitado) {
+            est.status = 'ocioso';
+            est.fim_timestamp_ms = null;
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+            est.sequencia = (Number(est.sequencia) || 0) + 1;
+            emitirTimerPlataformaSeguro(p, true);
+            return;
+        }
+
+        const platInfo = estadoPlataformas[p];
+        if (platInfo && platInfo.atletaAtual && platInfo.resultado === null) {
+            est.status = 'rodando';
+            est.fim_timestamp_ms = Date.now() + (est.duracao_segundos * 1000);
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+            est.tentativa_id = platInfo.atletaAtual.tentativa_id || platInfo.atletaAtual.id || null;
+        } else {
+            est.status = 'ocioso';
+            est.fim_timestamp_ms = null;
+            est.restante_ms_travado = est.duracao_segundos * 1000;
+            est.tentativa_id = null;
+        }
+
+        est.sequencia = (Number(est.sequencia) || 0) + 1;
+        emitirTimerPlataformaSeguro(p, true);
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao resetar timer:', erro.message);
+    }
+}
+
+function sincronizarTimersComPlataformasSeguro(emitirAlteracoes = false) {
+    try {
+        if (!timersPlataformasCarregados || !estadoTimerPlataformas) return;
+        for (let p = 1; p <= 5; p++) {
+            const estPlat = estadoPlataformas[p];
+            const estTimer = estadoTimerPlataformas[p];
+            if (!estTimer) continue;
+
+            if (!estPlat || !estPlat.atletaAtual) {
+                if (emitirAlteracoes) {
+                    limparTimerPlataformaSeguro(p);
+                } else {
+                    estTimer.status = 'ocioso';
+                    estTimer.fim_timestamp_ms = null;
+                    estTimer.restante_ms_travado = estTimer.duracao_segundos * 1000;
+                    estTimer.tentativa_id = null;
+                }
+            } else if (estPlat.resultado !== null && estTimer.status === 'rodando') {
+                if (emitirAlteracoes) {
+                    pararTimerPlataformaSeguro(p);
+                } else {
+                    const restante = Number.isFinite(estTimer.fim_timestamp_ms)
+                        ? Math.max(0, estTimer.fim_timestamp_ms - Date.now())
+                        : 0;
+                    estTimer.status = 'pausado_resultado';
+                    estTimer.fim_timestamp_ms = null;
+                    estTimer.restante_ms_travado = restante;
+                }
+            } else if (!estTimer.habilitado) {
+                estTimer.status = 'ocioso';
+                estTimer.fim_timestamp_ms = null;
+                estTimer.restante_ms_travado = estTimer.duracao_segundos * 1000;
+            }
+        }
+    } catch (erro) {
+        console.warn('⚠️ [TIMER ISOLADO] Aviso ao sincronizar timers com plataformas:', erro.message);
+    }
+}
+
+carregarTimersDoDiscoSeguro();
+sincronizarTimersComPlataformasSeguro(false);
 
 // ============================================================================
 // ROTAS DE PÁGINAS HTML
@@ -756,7 +1134,7 @@ app.get('/api/rede', (req, res) => {
 });
 
 // ============================================================================
-// 🔐 MÓDULO ISOLADO: SENHA DE PROTEÇÃO DOS ÁRBITROS (WI-FI COMPARTILHADO)
+// MÓDULO ISOLADO: SENHA DE PROTEÇÃO DOS ÁRBITROS (WI-FI COMPARTILHADO)
 // ============================================================================
 const caminhoSenhaArbitro = path.join(pastaDados, 'senha_arbitro.cfg');
 let configSenhaArbitro = { senha: '', salt: crypto.randomBytes(16).toString('hex') };
@@ -863,7 +1241,7 @@ app.post('/api/arbitro/autenticar', (req, res) => {
 });
 
 // ============================================================================
-// 💾 MÓDULO ISOLADO: BACKUP EXTERNO / USB (3 SNAPSHOTS ROTATIVOS E ATÔMICOS)
+// MÓDULO ISOLADO: BACKUP EXTERNO / USB (3 SNAPSHOTS ROTATIVOS E ATÔMICOS)
 // ============================================================================
 const { execFile } = require('child_process');
 const caminhoCfgBackupExterno = path.join(pastaDados, 'backup_externo.cfg');
@@ -1537,6 +1915,7 @@ app.delete('/api/eventos/:id', exigirMaquinaLocalAPI, async (req, res) => {
             if (Number(estadoPlataformas[p]?.evento_id) === eventoId) {
                 estadoPlataformas[p] = criarEstadoPadraoPlataforma(p);
                 emitirEstadoPlataforma(p, false);
+                limparTimerPlataformaSeguro(p);
             }
         }
 
@@ -3100,6 +3479,7 @@ app.post('/api/mesa/anular_julgamento/:tentativa_id', exigirSenhaGlobalAPI, (req
                 estadoPlataformas[p].resultado = null;
                 estadoPlataformas[p].preVotoManualMesa = false;
                 emitirEstadoPlataforma(p, false);
+                iniciarTimerPlataformaSeguro(p, idNaPlat);
             }
         }
 
@@ -3465,7 +3845,7 @@ app.post('/api/planilha/nova_tentativa', exigirSenhaGlobalAPI, (req, res) => {
 });
 
 // ============================================================================
-// ☁️ CENTRAL DE NUVEM (4 PILARES: OFFLINE-MASTER, CIRCUIT-BREAKER, SHA-256 GATEKEEPER E COFRE DE 20 SNAPSHOTS)
+// CENTRAL DE NUVEM (4 PILARES: OFFLINE-MASTER, CIRCUIT-BREAKER, SHA-256 GATEKEEPER E COFRE DE 20 SNAPSHOTS)
 // ============================================================================
 
 // Cache em memória dos limites da licença na nuvem (evita atrasos quando offline)
@@ -4719,7 +5099,7 @@ app.get('/api/nuvem/pacote/:nuvem_id', async (req, res) => {
 });
 
 // ============================================================================
-// MOTOR DE IMPORTAÇÃO / DOWNLOAD DA NUVEM COM FUSÃO INTELIGENTE (ZERO PERDA DE ATLETAS):
+// MOTOR DE IMPORTAÇÃO / DOWNLOAD DA NUVEM COM FUSÃO INTELIGENTE (EVITA PERDA DE ATLETAS):
 // 1. 'SUBSTITUIR'     -> Atualiza configurações do campeonato com as da Nuvem e ADICIONA novos atletas da Web mantendo os atletas locais (ou restaura snapshot histórico se snapshot_id for escolhido)
 // 2. 'COPIA'          -> Cria uma cópia independente do campeonato (local e opcionalmente na nuvem)
 // 3. 'APENAS_ATLETAS' -> Mescla todos os atletas da Nuvem + App Offline e reinicia pesagens/tentativas de teste
@@ -5590,11 +5970,49 @@ io.on('connection', (socket) => {
             socket.emit('sincronizar_estado', estadoPlataformas[p]);
         }
     }
+    try {
+        for (let p = 1; p <= 5; p++) {
+            socket.emit('timer_atualizado', obterPayloadTimerPlataformaSeguro(p));
+        }
+    } catch (e) {}
 
     socket.on('solicitar_estado_plataforma', (plat) => {
         const p = validarPlataforma(plat || 1);
         socket.emit('sincronizar_estado', estadoPlataformas[p]);
         socket.emit('sincronizar_todas_plataformas', estadoPlataformas);
+    });
+
+    socket.on('solicitar_timer_plataforma', (plat) => {
+        try {
+            const p = validarPlataforma(plat || 1);
+            socket.emit('timer_atualizado', obterPayloadTimerPlataformaSeguro(p));
+        } catch (e) {
+            console.warn("⚠️ [TIMER ISOLADO] Erro em solicitar_timer_plataforma:", e.message);
+        }
+    });
+
+    socket.on('configurar_timer_plataforma', (dados) => {
+        try {
+            if (!validarTokenSessaoArbitro(dados?.token_acesso)) {
+                socket.emit('mesa_nao_autorizada');
+                return;
+            }
+            configurarTimerPlataformaSeguro(dados?.plataforma || 1, dados || {});
+        } catch (e) {
+            console.warn("⚠️ [TIMER ISOLADO] Erro em configurar_timer_plataforma:", e.message);
+        }
+    });
+
+    socket.on('resetar_timer_plataforma', (dados) => {
+        try {
+            if (!validarTokenSessaoArbitro(dados?.token_acesso)) {
+                socket.emit('mesa_nao_autorizada');
+                return;
+            }
+            resetarTimerPlataformaSeguro(dados?.plataforma || 1, dados?.duracao_segundos);
+        } catch (e) {
+            console.warn("⚠️ [TIMER ISOLADO] Erro em resetar_timer_plataforma:", e.message);
+        }
     });
 
     socket.on('admin_selecionou_bateria', (dados) => {
@@ -5633,6 +6051,7 @@ io.on('connection', (socket) => {
             estAtual.preVotoManualMesa = false;
 
             emitirEstadoPlataforma(p);
+            limparTimerPlataformaSeguro(p);
 
             // Se o mesário limpou o dropdown de campeonato, garante que o evento anterior também suba para a nuvem
             if (eventoIdAnterior && String(eventoIdAnterior) !== String(novoEvId || '')) {
@@ -5713,6 +6132,7 @@ io.on('connection', (socket) => {
             estadoPlataformas[p].preVotoManualMesa = false;
 
             emitirEstadoPlataforma(p);
+            iniciarTimerPlataformaSeguro(p, dadosFinaisAtleta?.tentativa_id || dadosFinaisAtleta?.id || null);
         } catch (e) {
             console.error("Erro em proximo_atleta:", e.message);
         }
@@ -5732,6 +6152,7 @@ io.on('connection', (socket) => {
             estadoPlataformas[p].preVotoManualMesa = false;
 
             emitirEstadoPlataforma(p);
+            limparTimerPlataformaSeguro(p);
             if (typeof callback === 'function') callback({ sucesso: true });
         } catch (e) {
             console.error("Erro em destravar_plataforma:", e.message);
@@ -5752,6 +6173,7 @@ io.on('connection', (socket) => {
             estadoPlataformas[p].preVotoManualMesa = false;
 
             emitirEstadoPlataforma(p);
+            limparTimerPlataformaSeguro(p);
         } catch (e) {
             console.error("Erro em limpar_plataforma:", e.message);
         }
@@ -5904,6 +6326,7 @@ io.on('connection', (socket) => {
             });
             emitirEstadoPlataforma(p, false);
             io.emit('fila_atualizada', { plataforma: p, evento_id: estadoPlat.evento_id });
+            pararTimerPlataformaSeguro(p);
             return true;
         } catch (error) {
             console.error(`[PLATAFORMA ${p}] ERRO CRÍTICO AO SALVAR DADOS DA LUZ:`, error.message);
@@ -5999,7 +6422,7 @@ io.on('connection', (socket) => {
 });
 
 // ============================================================================
-// ☁️ MOTOR DE SINCRONIZAÇÃO IMEDIATA (EVENT-DRIVEN) + VARREDURA DE 30s
+// MOTOR DE SINCRONIZAÇÃO IMEDIATA (EVENT-DRIVEN) + VARREDURA DE 30s
 // (100% ISOLADO DA MESA: NUNCA BLOQUEIA O EVENT LOOP NEM ATRASA O SOCKET.IO)
 // ============================================================================
 
@@ -6234,7 +6657,7 @@ server.on('error', (err) => {
 
 server.listen(PORT, '0.0.0.0', () => {
     tentativasBindPorta = 0;
-    console.log(`🚀 Servidor Brasil Powerlifting rodando!`);
+    console.log(`- Servidor Brasil Powerlifting rodando!`);
     console.log(`- Neste computador: http://localhost:${PORT}`);
     console.log(`- Em telemóveis/tablets/TVs na mesma rede Wi-Fi: veja os IPs na tela inicial`);
 });
